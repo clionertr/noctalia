@@ -1,0 +1,65 @@
+name: Dock middle click verification
+on:
+  push:
+    branches: [ci/dock-middle-close]
+permissions:
+  contents: read
+concurrency:
+  group: dock-middle-check
+  cancel-in-progress: true
+jobs:
+  arch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container: archlinux:latest
+    env:
+      CFLAGS: -g0
+      CXXFLAGS: -g0
+      CC_LD: mold
+      CXX_LD: mold
+      CCACHE_MAXSIZE: 2G
+    steps:
+      - name: Install Arch build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git meson ninja pkgconf ccache zstd \
+            wayland wayland-protocols libglvnd freetype2 fontconfig noto-fonts cairo pango harfbuzz \
+            libxkbcommon glib2 libsecret libsodium sdbus-cpp libpipewire wireplumber polkit pam curl \
+            libwebp libjxl libsndfile librsvg libqalculate libxml2 md4c tomlplusplus libical \
+            nlohmann-json stb jemalloc just clang mold nodejs npm
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Configure cache
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: dock-arch-${{ github.sha }}
+          restore-keys: dock-arch-
+      - name: Build shell and tests
+        run: |
+          meson setup build-debug --prefix=/usr --buildtype=debug -Dcpp_std=c++23 -Dtests=enabled -Dwerror=true
+          meson compile -C build-debug -j 3 noctalia noctalia-pam-helper dock_window_close_test config_schema_roundtrip_test
+      - name: Test window targeting and config
+        run: meson test -C build-debug --no-rebuild --print-errorlogs dock_window_close config_schema_roundtrip
+      - name: Stage isolated test bundle
+        run: |
+          meson install -C build-debug --no-rebuild --destdir "$GITHUB_WORKSPACE/stage"
+          tar -C stage -czf noctalia-dock-test.tar.gz usr/bin/noctalia usr/share/noctalia
+          sha256sum noctalia-dock-test.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: noctalia-dock-test
+          path: |
+            noctalia-dock-test.tar.gz
+            SHA256SUMS
+          retention-days: 7
+      - name: Check formatting
+        run: |
+          just format
+          git diff --exit-code
+      - name: Show cache usage
+        if: always()
+        run: ccache -s
