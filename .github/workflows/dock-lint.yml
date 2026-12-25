@@ -1,0 +1,36 @@
+name: Dock clang-tidy
+on:
+  push:
+    branches: [ci/dock-lint]
+permissions:
+  contents: read
+concurrency:
+  group: dock-middle-lint
+  cancel-in-progress: true
+jobs:
+  arch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container: archlinux:latest
+    env:
+      CFLAGS: -g0
+      CXXFLAGS: -g0
+      CC_LD: mold
+      CXX_LD: mold
+      CCACHE_MAXSIZE: 2G
+    steps:
+      - name: Install Arch build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git meson ninja pkgconf ccache zstd \
+            wayland wayland-protocols libglvnd freetype2 fontconfig noto-fonts cairo pango harfbuzz \
+            libxkbcommon glib2 libsecret libsodium sdbus-cpp libpipewire wireplumber polkit pam curl \
+            libwebp libjxl libsndfile librsvg libqalculate libxml2 md4c tomlplusplus libical \
+            nlohmann-json stb jemalloc just clang mold nodejs npm
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check changed C++ files
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          clang-tidy --version
+          just lint src/config/config_types.cpp src/config/schema/config_schema_dock.cpp src/shell/dock/dock.cpp src/shell/dock/dock_items.cpp src/shell/dock/dock_model.cpp src/shell/settings/settings_registry_dock.cpp tests/config_schema_roundtrip_test.cpp tests/dock_window_close_test.cpp
